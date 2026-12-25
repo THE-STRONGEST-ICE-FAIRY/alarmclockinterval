@@ -1,0 +1,13 @@
+{
+  "name": "html-alarm-clock",
+  "version": "1.0.0",
+  "description": "HTML Alarm Clock with Native Android Notifications",
+  "dependencies": {
+    "@capacitor/core": "^8.6.0",
+    "@capacitor/android": "^8.6.0",
+    "@capacitor/local-notifications": "^8.3.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.0"
+  }
+}
