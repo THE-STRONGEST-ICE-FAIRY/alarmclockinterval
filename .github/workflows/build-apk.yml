@@ -46,7 +46,6 @@ jobs:
           import android.app.PendingIntent;
           import android.content.Context;
           import android.content.Intent;
-          import android.content.SharedPreferences;
           import org.json.JSONArray;
           import org.json.JSONObject;
           import java.util.Calendar;
@@ -59,8 +58,20 @@ jobs:
                   return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_JSON, "[]");
               }
 
-              public static void saveAlarmsJson(Context ctx, String json) {
-                  ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_JSON, json).apply();
+              public static void saveAlarmsJson(Context ctx, String newJson) {
+                  AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+                  // FIX: Cancel ALL previously saved alarms BEFORE overwriting so deleted alarms never ring!
+                  if (am != null) {
+                      try {
+                          JSONArray oldArr = new JSONArray(getAlarmsJson(ctx));
+                          for (int i = 0; i < oldArr.length(); i++) {
+                              int oldId = oldArr.getJSONObject(i).optInt("id");
+                              cancel(ctx, am, oldId);
+                              cancel(ctx, am, oldId + 1000000);
+                          }
+                      } catch (Exception ignored) {}
+                  }
+                  ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_JSON, newJson).apply();
                   rescheduleAll(ctx);
               }
 
@@ -116,8 +127,7 @@ jobs:
                   if (isPreAlarm) {
                       am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi);
                   } else {
-                      AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(triggerMs, pi);
-                      am.setAlarmClock(info, pi);
+                      am.setAlarmClock(new AlarmManager.AlarmClockInfo(triggerMs, pi), pi);
                   }
               }
 
@@ -147,7 +157,7 @@ jobs:
                       c.set(Calendar.MILLISECOND, 0);
                       if (c.getTimeInMillis() <= now) continue;
 
-                      int dow = c.get(Calendar.DAY_OF_WEEK) - 1; // 0=Sun..6=Sat
+                      int dow = c.get(Calendar.DAY_OF_WEEK) - 1;
                       if (days == null || days.length() == 0) return c.getTimeInMillis();
                       for (int j = 0; j < days.length(); j++) {
                           if (days.optInt(j) == dow) return c.getTimeInMillis();
@@ -198,10 +208,12 @@ jobs:
                   int id = 0;
                   String label = "Alarm";
                   boolean hasRepeat = false;
+                  boolean removeDismiss = false;
                   try {
                       JSONObject o = new JSONObject(jsonStr);
                       id = o.optInt("id", 0);
                       label = o.optString("label", "Alarm");
+                      removeDismiss = o.optBoolean("removeDismiss", false);
                       JSONArray days = o.optJSONArray("days");
                       hasRepeat = days != null && days.length() > 0;
                   } catch (Exception ignored) {}
@@ -222,9 +234,8 @@ jobs:
                       return;
                   }
 
-                  // Auto-update one-time or repeating alarm state immediately
                   if (hasRepeat) AlarmStore.updateAlarmAfterTrigger(context, id, false, true);
-                  else AlarmStore.updateAlarmAfterTrigger(context, id, true, false);
+                  else if (!removeDismiss) AlarmStore.updateAlarmAfterTrigger(context, id, true, false);
 
                   PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
                   if (pm != null) {
@@ -279,12 +290,12 @@ jobs:
           import android.content.Context;
           import android.content.Intent;
           import android.graphics.Color;
+          import android.graphics.Typeface;
           import android.hardware.Sensor;
           import android.hardware.SensorEvent;
           import android.hardware.SensorEventListener;
           import android.hardware.SensorManager;
           import android.media.AudioAttributes;
-          import android.media.AudioManager;
           import android.media.MediaPlayer;
           import android.media.RingtoneManager;
           import android.net.Uri;
@@ -297,6 +308,7 @@ jobs:
           import android.text.InputType;
           import android.view.Gravity;
           import android.view.KeyEvent;
+          import android.view.View;
           import android.view.WindowManager;
           import android.widget.Button;
           import android.widget.EditText;
@@ -304,6 +316,7 @@ jobs:
           import android.widget.SeekBar;
           import android.widget.TextView;
           import org.json.JSONObject;
+          import java.security.SecureRandom;
           import java.text.SimpleDateFormat;
           import java.util.Date;
           import java.util.Locale;
@@ -313,11 +326,13 @@ jobs:
               private MediaPlayer mediaPlayer;
               private Vibrator vibrator;
               private Handler handler = new Handler(Looper.getMainLooper());
-              private LinearLayout root;
+              private LinearLayout root, challengeContainer, unlockedActionsContainer;
               private int alarmId, snoozeMin = 5, snoozeLimit = 3, snoozeCount = 0, autoSilenceMin = 10, fadeInSec = 0, volumePct = 100;
               private String label = "Alarm", ringtoneUri = "", vibrateMode = "pulse", hwBtn = "snooze", challenge = "slide", alarmJson = "{}";
-              private boolean flashEnabled = false, flashToggle = false;
+              private boolean flashEnabled = false, flashToggle = false, removeDismiss = false, isPreview = false;
+              private boolean challengeSolved = false;
               private int shakesNeeded = 15, mathAnswer = 0;
+              private String targetPassword = "";
               private SensorManager sensorManager;
               private long lastShake = 0;
 
@@ -332,6 +347,7 @@ jobs:
 
                   alarmJson = getIntent().getStringExtra("alarm_json");
                   snoozeCount = getIntent().getIntExtra("snooze_count", 0);
+                  isPreview = getIntent().getBooleanExtra("is_preview", false);
                   try {
                       JSONObject o = new JSONObject(alarmJson);
                       alarmId = o.optInt("id", 0);
@@ -345,6 +361,7 @@ jobs:
                       autoSilenceMin = o.optInt("autoSilenceMin", 10);
                       hwBtn = o.optString("hwBtn", "snooze");
                       challenge = o.optString("challenge", "slide");
+                      removeDismiss = o.optBoolean("removeDismiss", false);
                       flashEnabled = o.optBoolean("flash", false);
                   } catch (Exception ignored) {}
 
@@ -365,88 +382,149 @@ jobs:
                   labelView.setText(label);
                   labelView.setTextColor(Color.parseColor("#a1a1aa"));
                   labelView.setTextSize(22);
-                  labelView.setPadding(0, 12, 0, 60);
+                  labelView.setPadding(0, 12, 0, 56);
                   labelView.setGravity(Gravity.CENTER);
                   root.addView(labelView);
 
-                  boolean canSnooze = snoozeLimit == 0 || snoozeCount < snoozeLimit;
+                  // 1. Challenge Container (MUST be completed first — NO buttons above it)
+                  challengeContainer = new LinearLayout(this);
+                  challengeContainer.setOrientation(LinearLayout.VERTICAL);
+                  challengeContainer.setGravity(Gravity.CENTER);
+                  root.addView(challengeContainer);
+
+                  // 2. Unlocked Actions Container (Hidden until challenge is solved!)
+                  unlockedActionsContainer = new LinearLayout(this);
+                  unlockedActionsContainer.setOrientation(LinearLayout.VERTICAL);
+                  unlockedActionsContainer.setGravity(Gravity.CENTER);
+                  unlockedActionsContainer.setVisibility(View.GONE);
+                  unlockedActionsContainer.setPadding(0, 32, 0, 0);
+                  root.addView(unlockedActionsContainer);
+
+                  buildChallengeUI();
+                  buildUnlockedButtons();
+                  setContentView(root);
+                  startAlarm();
+              }
+
+              private String generateRngPassword(int len) {
+                  String chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*?";
+                  SecureRandom sr = new SecureRandom();
+                  StringBuilder sb = new StringBuilder(len);
+                  for (int i = 0; i < len; i++) sb.append(chars.charAt(sr.nextInt(chars.length())));
+                  return sb.toString();
+              }
+
+              private void onChallengeSolved() {
+                  if (challengeSolved) return;
+                  challengeSolved = true;
+                  try { if (sensorManager != null) sensorManager.unregisterListener(this); } catch (Exception ignored) {}
+                  challengeContainer.setVisibility(View.GONE);
+                  unlockedActionsContainer.setVisibility(View.VISIBLE);
+              }
+
+              private void buildUnlockedButtons() {
+                  boolean canSnooze = snoozeLimit == 0 || snoozeCount < snoozeLimit || removeDismiss;
                   if (canSnooze) {
                       Button snoozeBtn = new Button(this);
                       snoozeBtn.setText("Snooze (" + snoozeMin + " min)");
                       snoozeBtn.setTextColor(Color.WHITE);
-                      snoozeBtn.setBackgroundColor(Color.parseColor("#27272e"));
+                      snoozeBtn.setBackgroundColor(Color.parseColor("#3b82f6"));
                       snoozeBtn.setPadding(40, 32, 40, 32);
                       LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                      sp.setMargins(0, 0, 0, 32);
+                      sp.setMargins(0, 0, 0, 24);
                       snoozeBtn.setLayoutParams(sp);
                       snoozeBtn.setOnClickListener(v -> doSnooze());
-                      root.addView(snoozeBtn);
+                      unlockedActionsContainer.addView(snoozeBtn);
                   }
 
-                  buildChallengeUI();
-                  setContentView(root);
-                  startAlarm();
+                  if (!removeDismiss || isPreview) {
+                      Button dismissBtn = new Button(this);
+                      dismissBtn.setText(isPreview ? "Close Preview" : "Dismiss Alarm");
+                      dismissBtn.setTextColor(Color.WHITE);
+                      dismissBtn.setBackgroundColor(Color.parseColor("#ef4444"));
+                      dismissBtn.setPadding(40, 32, 40, 32);
+                      dismissBtn.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                      dismissBtn.setOnClickListener(v -> doDismiss());
+                      unlockedActionsContainer.addView(dismissBtn);
+                  } else {
+                      TextView note = new TextView(this);
+                      note.setText("Dismiss is disabled. To stop this alarm completely, open the app and toggle it off.");
+                      note.setTextColor(Color.parseColor("#a1a1aa"));
+                      note.setGravity(Gravity.CENTER);
+                      note.setPadding(0, 12, 0, 0);
+                      unlockedActionsContainer.addView(note);
+                  }
               }
 
               private void buildChallengeUI() {
                   if ("math".equals(challenge)) {
                       Random r = new Random();
-                      int a = 10 + r.nextInt(30), b = 10 + r.nextInt(30);
+                      int a = 12 + r.nextInt(38), b = 12 + r.nextInt(38);
                       mathAnswer = a + b;
                       TextView tv = new TextView(this);
-                      tv.setText("Solve: " + a + " + " + b + " = ?");
+                      tv.setText("Solve to unlock: " + a + " + " + b + " = ?");
                       tv.setTextColor(Color.WHITE); tv.setTextSize(20); tv.setGravity(Gravity.CENTER);
-                      root.addView(tv);
+                      challengeContainer.addView(tv);
                       EditText et = new EditText(this);
                       et.setInputType(InputType.TYPE_CLASS_NUMBER);
                       et.setTextColor(Color.WHITE); et.setGravity(Gravity.CENTER);
-                      root.addView(et);
+                      challengeContainer.addView(et);
                       Button ok = new Button(this);
-                      ok.setText("Dismiss"); ok.setBackgroundColor(Color.parseColor("#ef4444")); ok.setTextColor(Color.WHITE);
+                      ok.setText("Submit"); ok.setBackgroundColor(Color.parseColor("#27272e")); ok.setTextColor(Color.WHITE);
                       ok.setOnClickListener(v -> {
-                          try { if (Integer.parseInt(et.getText().toString().trim()) == mathAnswer) doDismiss(); } catch (Exception ignored) {}
+                          try { if (Integer.parseInt(et.getText().toString().trim()) == mathAnswer) onChallengeSolved(); } catch (Exception ignored) {}
                       });
-                      root.addView(ok);
+                      challengeContainer.addView(ok);
                   } else if ("shake".equals(challenge)) {
                       TextView tv = new TextView(this);
                       tv.setId(9991);
-                      tv.setText("Shake phone " + shakesNeeded + " times to dismiss");
-                      tv.setTextColor(Color.WHITE); tv.setTextSize(18); tv.setGravity(Gravity.CENTER);
-                      root.addView(tv);
+                      tv.setText("Shake phone " + shakesNeeded + " times to unlock");
+                      tv.setTextColor(Color.WHITE); tv.setTextSize(19); tv.setGravity(Gravity.CENTER);
+                      challengeContainer.addView(tv);
                       sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
                       if (sensorManager != null) {
                           Sensor accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
                           if (accel != null) sensorManager.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI);
                       }
                   } else if ("phrase".equals(challenge)) {
-                      TextView tv = new TextView(this);
-                      tv.setText("Type: I AM AWAKE");
-                      tv.setTextColor(Color.WHITE); tv.setTextSize(18); tv.setGravity(Gravity.CENTER);
-                      root.addView(tv);
+                      targetPassword = generateRngPassword(14);
+                      TextView hint = new TextView(this);
+                      hint.setText("Type this exact password to unlock:");
+                      hint.setTextColor(Color.parseColor("#a1a1aa")); hint.setGravity(Gravity.CENTER);
+                      challengeContainer.addView(hint);
+                      TextView pw = new TextView(this);
+                      pw.setText(targetPassword);
+                      pw.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                      pw.setTextColor(Color.parseColor("#60a5fa"));
+                      pw.setTextSize(22); pw.setGravity(Gravity.CENTER);
+                      pw.setPadding(0, 16, 0, 24);
+                      challengeContainer.addView(pw);
                       EditText et = new EditText(this);
+                      et.setTypeface(Typeface.MONOSPACE);
                       et.setTextColor(Color.WHITE); et.setGravity(Gravity.CENTER);
-                      root.addView(et);
+                      et.setInputType(InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+                      challengeContainer.addView(et);
                       Button ok = new Button(this);
-                      ok.setText("Dismiss"); ok.setBackgroundColor(Color.parseColor("#ef4444")); ok.setTextColor(Color.WHITE);
+                      ok.setText("Verify"); ok.setBackgroundColor(Color.parseColor("#27272e")); ok.setTextColor(Color.WHITE);
                       ok.setOnClickListener(v -> {
-                          if ("I AM AWAKE".equalsIgnoreCase(et.getText().toString().trim())) doDismiss();
+                          if (targetPassword.equals(et.getText().toString().trim())) onChallengeSolved();
                       });
-                      root.addView(ok);
+                      challengeContainer.addView(ok);
                   } else {
                       TextView hint = new TextView(this);
-                      hint.setText("Slide to dismiss  >>>");
+                      hint.setText("Slide to unlock controls  >>>");
                       hint.setTextColor(Color.parseColor("#ef4444"));
                       hint.setGravity(Gravity.CENTER);
-                      hint.setPadding(0, 0, 0, 12);
-                      root.addView(hint);
+                      hint.setPadding(0, 0, 0, 14);
+                      challengeContainer.addView(hint);
                       SeekBar sb = new SeekBar(this);
                       sb.setMax(100);
                       sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                          public void onProgressChanged(SeekBar s, int p, boolean u) { if (p >= 92) doDismiss(); }
+                          public void onProgressChanged(SeekBar s, int p, boolean u) { if (p >= 92) onChallengeSolved(); }
                           public void onStartTrackingTouch(SeekBar s) {}
                           public void onStopTrackingTouch(SeekBar s) { if (s.getProgress() < 92) s.setProgress(0); }
                       });
-                      root.addView(sb);
+                      challengeContainer.addView(sb);
                   }
               }
 
@@ -505,21 +583,23 @@ jobs:
                       });
                   }
 
-                  if (autoSilenceMin > 0) {
+                  if (!isPreview && autoSilenceMin > 0) {
                       handler.postDelayed(this::doDismiss, autoSilenceMin * 60 * 1000L);
                   }
               }
 
               private void doSnooze() {
                   stopAll();
-                  AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-                  if (am != null) {
-                      Intent i = new Intent(this, AlarmReceiver.class);
-                      i.putExtra("alarm_json", alarmJson);
-                      i.putExtra("snooze_count", snoozeCount + 1);
-                      PendingIntent pi = PendingIntent.getBroadcast(this, alarmId, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                      long next = System.currentTimeMillis() + snoozeMin * 60 * 1000L;
-                      am.setAlarmClock(new AlarmManager.AlarmClockInfo(next, pi), pi);
+                  if (!isPreview) {
+                      AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                      if (am != null) {
+                          Intent i = new Intent(this, AlarmReceiver.class);
+                          i.putExtra("alarm_json", alarmJson);
+                          i.putExtra("snooze_count", snoozeCount + 1);
+                          PendingIntent pi = PendingIntent.getBroadcast(this, alarmId, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                          long next = System.currentTimeMillis() + snoozeMin * 60 * 1000L;
+                          am.setAlarmClock(new AlarmManager.AlarmClockInfo(next, pi), pi);
+                      }
                   }
                   closeActivity();
               }
@@ -545,9 +625,10 @@ jobs:
 
               @Override
               public boolean onKeyDown(int keyCode, KeyEvent event) {
+                  if (!challengeSolved) return true; // Block hardware buttons until challenge is completed
                   if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
                       if ("snooze".equals(hwBtn)) { doSnooze(); return true; }
-                      if ("dismiss".equals(hwBtn)) { doDismiss(); return true; }
+                      if ("dismiss".equals(hwBtn) && !removeDismiss) { doDismiss(); return true; }
                       return true;
                   }
                   return super.onKeyDown(keyCode, event);
@@ -555,13 +636,14 @@ jobs:
 
               @Override
               public void onSensorChanged(SensorEvent e) {
+                  if (challengeSolved) return;
                   double g = Math.sqrt(e.values[0]*e.values[0] + e.values[1]*e.values[1] + e.values[2]*e.values[2]);
                   if (g > 18 && System.currentTimeMillis() - lastShake > 350) {
                       lastShake = System.currentTimeMillis();
                       shakesNeeded--;
                       TextView tv = findViewById(9991);
-                      if (tv != null) tv.setText("Shake phone " + Math.max(0, shakesNeeded) + " times to dismiss");
-                      if (shakesNeeded <= 0) doDismiss();
+                      if (tv != null) tv.setText("Shake phone " + Math.max(0, shakesNeeded) + " times to unlock");
+                      if (shakesNeeded <= 0) onChallengeSolved();
                   }
               }
               @Override public void onAccuracyChanged(Sensor s, int a) {}
@@ -589,6 +671,15 @@ jobs:
 
               @JavascriptInterface public String getAlarmsJson() { return AlarmStore.getAlarmsJson(activity); }
               @JavascriptInterface public void saveAlarmsJson(String json) { AlarmStore.saveAlarmsJson(activity, json); }
+
+              @JavascriptInterface
+              public void previewAlarm(String alarmJson) {
+                  Intent i = new Intent(activity, AlarmActivity.class);
+                  i.putExtra("alarm_json", alarmJson);
+                  i.putExtra("is_preview", true);
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  activity.startActivity(i);
+              }
 
               @JavascriptInterface
               public void pickRingtone(String currentUri) {
