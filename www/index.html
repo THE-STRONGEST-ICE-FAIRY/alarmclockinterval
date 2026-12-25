@@ -648,7 +648,12 @@
     });
 
     window.exportBackup = () => {
-      const blob = new Blob([JSON.stringify(alarms, null, 2)], { type: "application/json" });
+      const json = JSON.stringify(alarms, null, 2);
+      if (window.NativeAlarm && window.NativeAlarm.exportJson) {
+        window.NativeAlarm.exportJson(json);
+        return;
+      }
+      const blob = new Blob([json], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url; a.download = "alarms-backup.json"; a.click();

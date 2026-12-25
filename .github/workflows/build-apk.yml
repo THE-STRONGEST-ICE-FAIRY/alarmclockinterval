@@ -60,7 +60,7 @@ jobs:
 
               public static void saveAlarmsJson(Context ctx, String newJson) {
                   AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-                  // FIX: Cancel ALL previously saved alarms BEFORE overwriting so deleted alarms never ring!
+                  // Cancel ALL previously saved alarms BEFORE overwriting so deleted alarms never ring
                   if (am != null) {
                       try {
                           JSONArray oldArr = new JSONArray(getAlarmsJson(ctx));
@@ -392,7 +392,7 @@ jobs:
                   challengeContainer.setGravity(Gravity.CENTER);
                   root.addView(challengeContainer);
 
-                  // 2. Unlocked Actions Container (Hidden until challenge is solved!)
+                  // 2. Unlocked Actions Container (Hidden until challenge is solved)
                   unlockedActionsContainer = new LinearLayout(this);
                   unlockedActionsContainer.setOrientation(LinearLayout.VERTICAL);
                   unlockedActionsContainer.setGravity(Gravity.CENTER);
@@ -625,7 +625,7 @@ jobs:
 
               @Override
               public boolean onKeyDown(int keyCode, KeyEvent event) {
-                  if (!challengeSolved) return true; // Block hardware buttons until challenge is completed
+                  if (!challengeSolved) return true;
                   if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
                       if ("snooze".equals(hwBtn)) { doSnooze(); return true; }
                       if ("dismiss".equals(hwBtn) && !removeDismiss) { doDismiss(); return true; }
@@ -679,6 +679,16 @@ jobs:
                   i.putExtra("is_preview", true);
                   i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                   activity.startActivity(i);
+              }
+
+              @JavascriptInterface
+              public void exportJson(String json) {
+                  activity.pendingExportJson = json;
+                  Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType("application/json");
+                  i.putExtra(Intent.EXTRA_TITLE, "alarms-backup.json");
+                  activity.runOnUiThread(() -> activity.startActivityForResult(i, 203));
               }
 
               @JavascriptInterface
@@ -740,8 +750,12 @@ jobs:
           import android.os.Bundle;
           import android.webkit.WebView;
           import com.getcapacitor.BridgeActivity;
+          import java.io.OutputStream;
+          import java.nio.charset.StandardCharsets;
 
           public class MainActivity extends BridgeActivity {
+              public String pendingExportJson = "[]";
+
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
@@ -768,6 +782,14 @@ jobs:
                       String safeName = name.replace("'", "\\'");
                       WebView wv = getBridge().getWebView();
                       if (wv != null) wv.evaluateJavascript("window.onRingtonePicked('" + uriStr + "', '" + safeName + "')", null);
+                  }
+                  if (req == 203 && res == RESULT_OK && data != null) {
+                      Uri uri = data.getData();
+                      if (uri != null) {
+                          try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                              if (os != null) os.write(pendingExportJson.getBytes(StandardCharsets.UTF_8));
+                          } catch (Exception ignored) {}
+                      }
                   }
               }
           }
