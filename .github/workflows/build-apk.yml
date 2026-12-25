@@ -34,11 +34,334 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Add Exact Alarm Permission to AndroidManifest
+      - name: Inject Native Alarm Clock Engine (Wake Screen + Looping Sound + Snooze)
         run: |
+          PKG_DIR="android/app/src/main/java/com/example/alarmclock"
+          mkdir -p "$PKG_DIR"
+
+          cat << 'EOF' > "$PKG_DIR/AlarmReceiver.java"
+          package com.example.alarmclock;
+
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.os.Build;
+          import android.os.PowerManager;
+          import androidx.core.app.NotificationCompat;
+
+          public class AlarmReceiver extends BroadcastReceiver {
+              @Override
+              public void onReceive(Context context, Intent intent) {
+                  String label = intent.getStringExtra("label");
+                  int id = intent.getIntExtra("id", 0);
+                  if (label == null || label.isEmpty()) label = "Alarm";
+
+                  PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                  if (pm != null) {
+                      PowerManager.WakeLock wl = pm.newWakeLock(
+                          PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                          "alarmclock:wakelock"
+                      );
+                      wl.acquire(60 * 1000L);
+                  }
+
+                  Intent alarmIntent = new Intent(context, AlarmActivity.class);
+                  alarmIntent.putExtra("label", label);
+                  alarmIntent.putExtra("id", id);
+                  alarmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+                  PendingIntent fullScreenPI = PendingIntent.getActivity(
+                      context, id, alarmIntent,
+                      PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                  );
+
+                  String channelId = "alarm_ring_channel";
+                  NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
+                      NotificationChannel ch = new NotificationChannel(
+                          channelId, "Alarms", NotificationManager.IMPORTANCE_HIGH
+                      );
+                      ch.setBypassDnd(true);
+                      ch.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
+                      ch.setSound(null, null);
+                      nm.createNotificationChannel(ch);
+                  }
+
+                  NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channelId)
+                      .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                      .setContentTitle("Alarm")
+                      .setContentText(label)
+                      .setPriority(NotificationCompat.PRIORITY_MAX)
+                      .setCategory(NotificationCompat.CATEGORY_ALARM)
+                      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                      .setAutoCancel(true)
+                      .setFullScreenIntent(fullScreenPI, true);
+
+                  if (nm != null) nm.notify(id, builder.build());
+
+                  try {
+                      context.startActivity(alarmIntent);
+                  } catch (Exception ignored) {}
+              }
+          }
+          EOF
+
+          cat << 'EOF' > "$PKG_DIR/AlarmActivity.java"
+          package com.example.alarmclock;
+
+          import android.app.Activity;
+          import android.app.AlarmManager;
+          import android.app.KeyguardManager;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.media.AudioAttributes;
+          import android.media.Ringtone;
+          import android.media.RingtoneManager;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.VibrationEffect;
+          import android.os.Vibrator;
+          import android.view.Gravity;
+          import android.view.WindowManager;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import java.text.SimpleDateFormat;
+          import java.util.Date;
+          import java.util.Locale;
+
+          public class AlarmActivity extends Activity {
+              private Ringtone ringtone;
+              private Vibrator vibrator;
+              private int alarmId;
+              private String label;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                      setShowWhenLocked(true);
+                      setTurnScreenOn(true);
+                      KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                      if (km != null) km.requestDismissKeyguard(this, null);
+                  }
+                  getWindow().addFlags(
+                      WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON |
+                      WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
+                      WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                  );
+
+                  alarmId = getIntent().getIntExtra("id", 0);
+                  label = getIntent().getStringExtra("label");
+                  if (label == null || label.isEmpty()) label = "Alarm";
+
+                  LinearLayout layout = new LinearLayout(this);
+                  layout.setOrientation(LinearLayout.VERTICAL);
+                  layout.setGravity(Gravity.CENTER);
+                  layout.setBackgroundColor(Color.parseColor("#0d0d10"));
+                  layout.setPadding(64, 64, 64, 64);
+
+                  TextView timeView = new TextView(this);
+                  timeView.setText(new SimpleDateFormat("hh:mm a", Locale.getDefault()).format(new Date()));
+                  timeView.setTextColor(Color.WHITE);
+                  timeView.setTextSize(48);
+                  timeView.setGravity(Gravity.CENTER);
+
+                  TextView labelView = new TextView(this);
+                  labelView.setText(label);
+                  labelView.setTextColor(Color.parseColor("#a1a1aa"));
+                  labelView.setTextSize(22);
+                  labelView.setPadding(0, 16, 0, 80);
+                  labelView.setGravity(Gravity.CENTER);
+
+                  Button snoozeBtn = new Button(this);
+                  snoozeBtn.setText("Snooze (5 min)");
+                  snoozeBtn.setTextColor(Color.WHITE);
+                  snoozeBtn.setBackgroundColor(Color.parseColor("#27272e"));
+                  snoozeBtn.setPadding(48, 36, 48, 36);
+
+                  LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                  );
+                  btnParams.setMargins(0, 0, 0, 32);
+                  snoozeBtn.setLayoutParams(btnParams);
+
+                  Button dismissBtn = new Button(this);
+                  dismissBtn.setText("Dismiss Alarm");
+                  dismissBtn.setTextColor(Color.WHITE);
+                  dismissBtn.setBackgroundColor(Color.parseColor("#ef4444"));
+                  dismissBtn.setPadding(48, 36, 48, 36);
+                  dismissBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                  ));
+
+                  snoozeBtn.setOnClickListener(v -> {
+                      stopAlarm();
+                      AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                      if (am != null) {
+                          Intent i = new Intent(this, AlarmReceiver.class);
+                          i.putExtra("id", alarmId);
+                          i.putExtra("label", label + " (Snoozed)");
+                          PendingIntent pi = PendingIntent.getBroadcast(
+                              this, alarmId, i,
+                              PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                          );
+                          long snoozeTime = System.currentTimeMillis() + 5 * 60 * 1000L;
+                          AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(snoozeTime, pi);
+                          am.setAlarmClock(info, pi);
+                      }
+                      finish();
+                  });
+
+                  dismissBtn.setOnClickListener(v -> {
+                      stopAlarm();
+                      finish();
+                  });
+
+                  layout.addView(timeView);
+                  layout.addView(labelView);
+                  layout.addView(snoozeBtn);
+                  layout.addView(dismissBtn);
+                  setContentView(layout);
+
+                  startAlarmSound();
+              }
+
+              private void startAlarmSound() {
+                  try {
+                      Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+                      if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+                      ringtone = RingtoneManager.getRingtone(getApplicationContext(), uri);
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && ringtone != null) {
+                          ringtone.setLooping(true);
+                          ringtone.setAudioAttributes(new AudioAttributes.Builder()
+                              .setUsage(AudioAttributes.USAGE_ALARM)
+                              .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                              .build());
+                      }
+                      if (ringtone != null) ringtone.play();
+                  } catch (Exception ignored) {}
+
+                  try {
+                      vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                      if (vibrator != null) {
+                          long[] pattern = {0, 700, 500};
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                              vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
+                          } else {
+                              vibrator.vibrate(pattern, 0);
+                          }
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              private void stopAlarm() {
+                  try {
+                      if (ringtone != null && ringtone.isPlaying()) ringtone.stop();
+                      if (vibrator != null) vibrator.cancel();
+                      NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                      if (nm != null) nm.cancel(alarmId);
+                  } catch (Exception ignored) {}
+              }
+
+              @Override
+              protected void onDestroy() {
+                  stopAlarm();
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+          cat << 'EOF' > "$PKG_DIR/AlarmBridge.java"
+          package com.example.alarmclock;
+
+          import android.app.AlarmManager;
+          import android.app.PendingIntent;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.webkit.JavascriptInterface;
+
+          public class AlarmBridge {
+              private final Context context;
+
+              public AlarmBridge(Context context) {
+                  this.context = context;
+              }
+
+              @JavascriptInterface
+              public void scheduleAlarm(int id, double triggerAtMillis, String label) {
+                  AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+                  if (am == null) return;
+
+                  Intent intent = new Intent(context, AlarmReceiver.class);
+                  intent.putExtra("id", id);
+                  intent.putExtra("label", label);
+
+                  PendingIntent pi = PendingIntent.getBroadcast(
+                      context, id, intent,
+                      PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                  );
+
+                  long trigger = (long) triggerAtMillis;
+                  AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(trigger, pi);
+                  am.setAlarmClock(info, pi);
+              }
+
+              @JavascriptInterface
+              public void cancelAlarm(int id) {
+                  AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+                  if (am == null) return;
+                  Intent intent = new Intent(context, AlarmReceiver.class);
+                  PendingIntent pi = PendingIntent.getBroadcast(
+                      context, id, intent,
+                      PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                  );
+                  am.cancel(pi);
+              }
+          }
+          EOF
+
+          cat << 'EOF' > "$PKG_DIR/MainActivity.java"
+          package com.example.alarmclock;
+
+          import android.Manifest;
+          import android.content.pm.PackageManager;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.webkit.WebView;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                          requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
+                      }
+                  }
+
+                  WebView webView = getBridge().getWebView();
+                  if (webView != null) {
+                      webView.addJavascriptInterface(new AlarmBridge(this), "NativeAlarm");
+                  }
+              }
+          }
+          EOF
+
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "SCHEDULE_EXACT_ALARM" "$MANIFEST"; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n\n    <application|' "$MANIFEST"
+          if ! grep -q "AlarmReceiver" "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n\n    <application|' "$MANIFEST"
+            sed -i 's|</application>|        <receiver android:name=".AlarmReceiver" android:exported="false" />\n        <activity android:name=".AlarmActivity" android:exported="false" android:showWhenLocked="true" android:turnScreenOn="true" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />\n    </application>|' "$MANIFEST"
           fi
 
       - name: Build Debug APK
