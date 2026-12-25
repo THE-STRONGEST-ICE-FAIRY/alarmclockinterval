@@ -3,252 +3,340 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>Simple Alarm Clock</title>
+  <title>Alarm Clock</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
     body {
-      background: #121214;
+      background: #0d0d10;
       color: #f4f4f5;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
       min-height: 100vh;
-      padding: 24px;
+      padding: 20px 16px 96px;
     }
-    .card {
-      background: #1c1c21;
-      border-radius: 20px;
-      padding: 28px 24px;
-      width: 100%;
-      max-width: 360px;
-      text-align: center;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    .header { text-align: center; margin-bottom: 20px; padding-top: 8px; }
+    #liveClock { font-size: 3.2rem; font-weight: 700; letter-spacing: 1px; }
+    #nextAlarmText { font-size: 0.9rem; color: #60a5fa; margin-top: 4px; min-height: 20px; }
+
+    .alarm-list { display: flex; flex-direction: column; gap: 12px; max-width: 480px; margin: 0 auto; }
+    .alarm-card {
+      background: #18181d;
+      border: 1px solid #27272e;
+      border-radius: 18px;
+      padding: 16px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: opacity 0.2s;
     }
-    #clock { font-size: 3rem; font-weight: 700; letter-spacing: 2px; margin-bottom: 6px; }
-    #status { font-size: 0.9rem; color: #a1a1aa; margin-bottom: 8px; }
-    #permStatus { font-size: 0.8rem; color: #f59e0b; margin-bottom: 20px; }
-    input[type="time"] {
-      background: #27272e;
-      color: #fff;
-      border: 1px solid #3f3f46;
-      border-radius: 12px;
-      font-size: 1.8rem;
-      padding: 12px 18px;
-      width: 100%;
-      text-align: center;
-      margin-bottom: 14px;
+    .alarm-card.disabled { opacity: 0.5; }
+    .alarm-info { flex: 1; }
+    .alarm-time { font-size: 2rem; font-weight: 700; line-height: 1.1; }
+    .alarm-label { font-size: 0.9rem; color: #d4d4d8; margin-top: 2px; }
+    .alarm-days { font-size: 0.78rem; color: #71717a; margin-top: 4px; }
+    .alarm-actions { display: flex; align-items: center; gap: 12px; }
+
+    .switch { position: relative; display: inline-block; width: 50px; height: 28px; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute; cursor: pointer; inset: 0;
+      background-color: #3f3f46; border-radius: 28px; transition: 0.25s;
     }
-    button {
-      width: 100%;
-      padding: 14px;
-      border: none;
-      border-radius: 12px;
-      font-size: 1rem;
-      font-weight: 600;
-      cursor: pointer;
-      margin-bottom: 10px;
+    .slider:before {
+      position: absolute; content: ""; height: 22px; width: 22px;
+      left: 3px; bottom: 3px; background-color: #fff;
+      border-radius: 50%; transition: 0.25s;
     }
-    #permBtn { background: #27272e; color: #e4e4e7; border: 1px solid #3f3f46; }
-    #setBtn { background: #3b82f6; color: #fff; }
-    #stopBtn { background: #ef4444; color: #fff; display: none; }
-    #clearBtn { background: #27272e; color: #d4d4d8; display: none; }
+    input:checked + .slider { background-color: #3b82f6; }
+    input:checked + .slider:before { transform: translateX(22px); }
+
+    .delete-btn {
+      background: none; border: none; color: #71717a; font-size: 1.2rem;
+      cursor: pointer; padding: 6px;
+    }
+    .delete-btn:active { color: #ef4444; }
+
+    .empty { text-align: center; color: #71717a; padding: 40px 20px; font-size: 0.95rem; }
+
+    .fab {
+      position: fixed; bottom: 24px; right: 24px;
+      width: 60px; height: 60px; border-radius: 50%;
+      background: #3b82f6; color: #fff; border: none;
+      font-size: 2rem; line-height: 1; cursor: pointer;
+      box-shadow: 0 8px 24px rgba(59, 130, 246, 0.45);
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72);
+      display: none; align-items: flex-end; justify-content: center; z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: #18181d; width: 100%; max-width: 480px;
+      border-radius: 24px 24px 0 0; padding: 24px 20px 32px;
+    }
+    .modal h2 { font-size: 1.2rem; margin-bottom: 16px; }
+    input[type="time"], input[type="text"] {
+      width: 100%; background: #27272e; color: #fff;
+      border: 1px solid #3f3f46; border-radius: 12px;
+      padding: 12px 14px; font-size: 1rem; margin-bottom: 14px;
+    }
+    input[type="time"] { font-size: 2rem; text-align: center; font-weight: 700; }
+    .day-picker { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 20px; }
+    .day-btn {
+      flex: 1; height: 38px; border-radius: 10px;
+      background: #27272e; color: #a1a1aa; border: 1px solid #3f3f46;
+      font-size: 0.8rem; font-weight: 600; cursor: pointer;
+    }
+    .day-btn.active { background: #3b82f6; color: #fff; border-color: #3b82f6; }
+    .modal-btns { display: flex; gap: 10px; }
+    .btn {
+      flex: 1; padding: 14px; border: none; border-radius: 12px;
+      font-size: 1rem; font-weight: 600; cursor: pointer;
+    }
+    .btn-secondary { background: #27272e; color: #e4e4e7; }
+    .btn-primary { background: #3b82f6; color: #fff; }
   </style>
 </head>
 <body>
-  <div class="card">
-    <div id="clock">00:00:00</div>
-    <div id="status">No alarm set</div>
-    <div id="permStatus">Notifications: checking...</div>
+  <div class="header">
+    <div id="liveClock">00:00:00</div>
+    <div id="nextAlarmText">No upcoming alarms</div>
+  </div>
 
-    <button id="permBtn">Enable Notifications</button>
-    <input type="time" id="alarmTime" />
-    <button id="setBtn">Set Alarm</button>
-    <button id="clearBtn">Cancel Alarm</button>
-    <button id="stopBtn">Stop Ringing</button>
+  <div class="alarm-list" id="alarmList"></div>
+
+  <button class="fab" id="addBtn" aria-label="Add alarm">+</button>
+
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal">
+      <h2 id="modalTitle">New Alarm</h2>
+      <input type="time" id="alarmTimeInput" value="07:00" />
+      <input type="text" id="alarmLabelInput" placeholder="Label (e.g., Wake up, Gym)" maxlength="40" />
+      <div class="day-picker" id="dayPicker">
+        <button type="button" class="day-btn" data-day="0">S</button>
+        <button type="button" class="day-btn" data-day="1">M</button>
+        <button type="button" class="day-btn" data-day="2">T</button>
+        <button type="button" class="day-btn" data-day="3">W</button>
+        <button type="button" class="day-btn" data-day="4">T</button>
+        <button type="button" class="day-btn" data-day="5">F</button>
+        <button type="button" class="day-btn" data-day="6">S</button>
+      </div>
+      <div class="modal-btns">
+        <button class="btn btn-secondary" id="cancelModalBtn">Cancel</button>
+        <button class="btn btn-primary" id="saveAlarmBtn">Save</button>
+      </div>
+    </div>
   </div>
 
   <script>
-    const clockEl = document.getElementById("clock");
-    const statusEl = document.getElementById("status");
-    const permStatusEl = document.getElementById("permStatus");
-    const permBtn = document.getElementById("permBtn");
-    const timeInput = document.getElementById("alarmTime");
-    const setBtn = document.getElementById("setBtn");
-    const clearBtn = document.getElementById("clearBtn");
-    const stopBtn = document.getElementById("stopBtn");
+    const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const STORAGE_KEY = "native_alarms_v1";
 
-    let alarmTime = localStorage.getItem("savedAlarm") || null;
-    let isRinging = false;
-    let beepInterval = null;
-    let audioCtx = null;
-    let webTimer = null;
+    let alarms = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    let editingId = null;
+    let selectedDays = new Set();
 
-    function updatePermStatus() {
-      if (window.Capacitor?.Plugins?.LocalNotifications) {
-        permStatusEl.textContent = "Notifications: Native bridge ready";
-        permStatusEl.style.color = "#4ade80";
-        permBtn.style.display = "none";
-        return;
-      }
-      if (!("Notification" in window)) {
-        permStatusEl.textContent = "Notifications: Not supported here";
-        permStatusEl.style.color = "#ef4444";
-        permBtn.style.display = "none";
-        return;
-      }
-      const p = Notification.permission;
-      if (p === "granted") {
-        permStatusEl.textContent = "Notifications: Enabled";
-        permStatusEl.style.color = "#4ade80";
-        permBtn.style.display = "none";
-      } else if (p === "denied") {
-        permStatusEl.textContent = "Notifications: Blocked by browser";
-        permStatusEl.style.color = "#ef4444";
-        permBtn.style.display = "block";
-      } else {
-        permStatusEl.textContent = "Notifications: Not enabled yet";
-        permStatusEl.style.color = "#f59e0b";
-        permBtn.style.display = "block";
-      }
+    const liveClockEl = document.getElementById("liveClock");
+    const nextAlarmEl = document.getElementById("nextAlarmText");
+    const alarmListEl = document.getElementById("alarmList");
+    const modalBackdrop = document.getElementById("modalBackdrop");
+    const modalTitle = document.getElementById("modalTitle");
+    const timeInput = document.getElementById("alarmTimeInput");
+    const labelInput = document.getElementById("alarmLabelInput");
+    const dayButtons = document.querySelectorAll(".day-btn");
+
+    function saveAlarms() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(alarms));
     }
 
-    permBtn.addEventListener("click", async () => {
-      if (window.Capacitor?.Plugins?.LocalNotifications) {
-        await window.Capacitor.Plugins.LocalNotifications.requestPermissions();
-      } else if ("Notification" in window) {
-        await Notification.requestPermission();
-      }
-      updatePermStatus();
-    });
+    function format12h(hhmm) {
+      let [h, m] = hhmm.split(":").map(Number);
+      const ampm = h >= 12 ? "PM" : "AM";
+      h = h % 12 || 12;
+      return `${h}:${String(m).padStart(2, "0")} ${ampm}`;
+    }
 
-    function updateClock() {
+    function getNextTriggerTime(alarm) {
+      const [h, m] = alarm.time.split(":").map(Number);
       const now = new Date();
-      clockEl.textContent = now.toTimeString().slice(0, 8);
+      for (let offset = 0; offset < 8; offset++) {
+        const candidate = new Date(now);
+        candidate.setDate(now.getDate() + offset);
+        candidate.setHours(h, m, 0, 0);
+        if (candidate <= now) continue;
+        if (!alarm.days || alarm.days.length === 0 || alarm.days.includes(candidate.getDay())) {
+          return candidate.getTime();
+        }
+      }
+      return null;
+    }
 
-      const currentHHMM = now.toTimeString().slice(0, 5);
-      if (alarmTime && currentHHMM === alarmTime && now.getSeconds() === 0 && !isRinging) {
-        triggerAlarm(alarmTime);
+    function syncNativeAlarm(alarm) {
+      if (!window.NativeAlarm) return;
+      if (alarm.enabled) {
+        const triggerMs = getNextTriggerTime(alarm);
+        if (triggerMs) {
+          window.NativeAlarm.scheduleAlarm(alarm.id, triggerMs, alarm.label || "Alarm");
+        }
+      } else {
+        window.NativeAlarm.cancelAlarm(alarm.id);
       }
     }
 
-    function playBeep() {
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === "suspended") audioCtx.resume();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(880, audioCtx.currentTime);
-      gain.gain.setValueAtTime(0.4, audioCtx.currentTime);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.35);
+    function syncAllNativeAlarms() {
+      alarms.forEach(syncNativeAlarm);
     }
 
-    function showPopupNotification(hhmm) {
-      if ("Notification" in window && Notification.permission === "granted") {
-        new Notification("Alarm Clock", {
-          body: `It's ${hhmm}! Time to wake up.`,
-          requireInteraction: true
-        });
+    function updateNextCountdown() {
+      const enabled = alarms.filter(a => a.enabled);
+      if (!enabled.length) {
+        nextAlarmEl.textContent = "No upcoming alarms";
+        return;
       }
+      let soonest = Infinity;
+      enabled.forEach(a => {
+        const t = getNextTriggerTime(a);
+        if (t && t < soonest) soonest = t;
+      });
+      if (!isFinite(soonest)) {
+        nextAlarmEl.textContent = "No upcoming alarms";
+        return;
+      }
+      const diffMin = Math.max(1, Math.round((soonest - Date.now()) / 60000));
+      const hrs = Math.floor(diffMin / 60);
+      const mins = diffMin % 60;
+      nextAlarmEl.textContent = hrs > 0
+        ? `Alarm in ${hrs}h ${mins}m`
+        : `Alarm in ${mins}m`;
     }
 
-    function triggerAlarm(hhmm) {
-      if (isRinging) return;
-      isRinging = true;
-      statusEl.textContent = "ALARM RINGING!";
-      stopBtn.style.display = "block";
-      showPopupNotification(hhmm || alarmTime || "");
-      beepInterval = setInterval(playBeep, 700);
-      if (navigator.vibrate) navigator.vibrate([500, 300, 500, 300, 500]);
-    }
-
-    function scheduleAlarm(hhmm) {
-      if (webTimer) clearTimeout(webTimer);
-
-      const [h, m] = hhmm.split(":").map(Number);
-      const target = new Date();
-      target.setHours(h, m, 0, 0);
-      if (target <= new Date()) target.setDate(target.getDate() + 1);
-
-      // 1. Native Capacitor hook (fires even when app is closed/locked)
-      if (window.Capacitor?.Plugins?.LocalNotifications) {
-        const LN = window.Capacitor.Plugins.LocalNotifications;
-        LN.requestPermissions().then(() => {
-          LN.cancel({ notifications: [{ id: 1 }] }).catch(() => {});
-          LN.schedule({
-            notifications: [{
-              title: "Alarm Clock",
-              body: `It's ${hhmm}! Time to wake up.`,
-              id: 1,
-              schedule: { at: target, allowWhileIdle: true },
-              smallIcon: "ic_stat_icon_config_sample"
-            }]
-          });
-        });
+    function renderAlarms() {
+      alarms.sort((a, b) => a.time.localeCompare(b.time));
+      if (!alarms.length) {
+        alarmListEl.innerHTML = `<div class="empty">No alarms yet. Tap <b>+</b> to add one.</div>`;
+        updateNextCountdown();
         return;
       }
 
-      // 2. Web fallback (fires popup + sound while open/in browser)
-      const delayMs = target.getTime() - Date.now();
-      webTimer = setTimeout(() => triggerAlarm(hhmm), delayMs);
+      alarmListEl.innerHTML = alarms.map(a => {
+        const daysText = (a.days && a.days.length === 7)
+          ? "Every day"
+          : (a.days && a.days.length > 0)
+            ? a.days.map(d => DAY_NAMES[d]).join(", ")
+            : "Once";
+        return `
+          <div class="alarm-card ${a.enabled ? "" : "disabled"}">
+            <div class="alarm-info" onclick="openEdit(${a.id})">
+              <div class="alarm-time">${format12h(a.time)}</div>
+              <div class="alarm-label">${a.label ? a.label : "Alarm"}</div>
+              <div class="alarm-days">${daysText}</div>
+            </div>
+            <div class="alarm-actions">
+              <label class="switch">
+                <input type="checkbox" ${a.enabled ? "checked" : ""} onchange="toggleAlarm(${a.id}, this.checked)" />
+                <span class="slider"></span>
+              </label>
+              <button class="delete-btn" onclick="deleteAlarm(${a.id})" aria-label="Delete">✕</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+      updateNextCountdown();
     }
 
-    function refreshUI() {
-      if (alarmTime) {
-        statusEl.textContent = `Alarm set for ${alarmTime}`;
-        timeInput.value = alarmTime;
-        clearBtn.style.display = "block";
+    window.toggleAlarm = (id, enabled) => {
+      const alarm = alarms.find(a => a.id === id);
+      if (!alarm) return;
+      alarm.enabled = enabled;
+      saveAlarms();
+      syncNativeAlarm(alarm);
+      renderAlarms();
+    };
+
+    window.deleteAlarm = (id) => {
+      alarms = alarms.filter(a => a.id !== id);
+      if (window.NativeAlarm) window.NativeAlarm.cancelAlarm(id);
+      saveAlarms();
+      renderAlarms();
+    };
+
+    window.openEdit = (id) => {
+      const alarm = alarms.find(a => a.id === id);
+      if (!alarm) return;
+      editingId = id;
+      modalTitle.textContent = "Edit Alarm";
+      timeInput.value = alarm.time;
+      labelInput.value = alarm.label || "";
+      selectedDays = new Set(alarm.days || []);
+      dayButtons.forEach(b => b.classList.toggle("active", selectedDays.has(Number(b.dataset.day))));
+      modalBackdrop.classList.add("open");
+    };
+
+    document.getElementById("addBtn").addEventListener("click", () => {
+      editingId = null;
+      modalTitle.textContent = "New Alarm";
+      const now = new Date();
+      now.setMinutes(now.getMinutes() + 5);
+      timeInput.value = now.toTimeString().slice(0, 5);
+      labelInput.value = "";
+      selectedDays = new Set();
+      dayButtons.forEach(b => b.classList.remove("active"));
+      modalBackdrop.classList.add("open");
+    });
+
+    dayButtons.forEach(btn => {
+      btn.addEventListener("click", () => {
+        const d = Number(btn.dataset.day);
+        if (selectedDays.has(d)) selectedDays.delete(d);
+        else selectedDays.add(d);
+        btn.classList.toggle("active");
+      });
+    });
+
+    document.getElementById("cancelModalBtn").addEventListener("click", () => {
+      modalBackdrop.classList.remove("open");
+    });
+
+    document.getElementById("saveAlarmBtn").addEventListener("click", () => {
+      if (!timeInput.value) return;
+      const daysArr = Array.from(selectedDays).sort((a, b) => a - b);
+
+      if (editingId !== null) {
+        const alarm = alarms.find(a => a.id === editingId);
+        if (alarm) {
+          alarm.time = timeInput.value;
+          alarm.label = labelInput.value.trim();
+          alarm.days = daysArr;
+          alarm.enabled = true;
+          syncNativeAlarm(alarm);
+        }
       } else {
-        statusEl.textContent = "No alarm set";
-        clearBtn.style.display = "none";
+        const newAlarm = {
+          id: Math.floor(Date.now() % 100000000),
+          time: timeInput.value,
+          label: labelInput.value.trim(),
+          days: daysArr,
+          enabled: true
+        };
+        alarms.push(newAlarm);
+        syncNativeAlarm(newAlarm);
       }
-      updatePermStatus();
+
+      saveAlarms();
+      modalBackdrop.classList.remove("open");
+      renderAlarms();
+    });
+
+    function tick() {
+      const now = new Date();
+      liveClockEl.textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      if (now.getSeconds() === 0) updateNextCountdown();
     }
 
-    setBtn.addEventListener("click", async () => {
-      if (!timeInput.value) return alert("Please pick a time first.");
-      alarmTime = timeInput.value;
-      localStorage.setItem("savedAlarm", alarmTime);
-
-      // Unlock audio on user tap
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === "suspended") audioCtx.resume();
-
-      // Request notification permission if not yet granted
-      if (!window.Capacitor?.Plugins?.LocalNotifications && "Notification" in window && Notification.permission === "default") {
-        await Notification.requestPermission();
-      }
-
-      scheduleAlarm(alarmTime);
-      refreshUI();
-    });
-
-    clearBtn.addEventListener("click", () => {
-      alarmTime = null;
-      localStorage.removeItem("savedAlarm");
-      if (webTimer) clearTimeout(webTimer);
-      if (window.Capacitor?.Plugins?.LocalNotifications) {
-        window.Capacitor.Plugins.LocalNotifications.cancel({ notifications: [{ id: 1 }] }).catch(() => {});
-      }
-      refreshUI();
-    });
-
-    stopBtn.addEventListener("click", () => {
-      isRinging = false;
-      clearInterval(beepInterval);
-      if (webTimer) clearTimeout(webTimer);
-      stopBtn.style.display = "none";
-      alarmTime = null;
-      localStorage.removeItem("savedAlarm");
-      refreshUI();
-    });
-
-    refreshUI();
-    setInterval(updateClock, 1000);
-    updateClock();
+    renderAlarms();
+    syncAllNativeAlarms();
+    tick();
+    setInterval(tick, 1000);
   </script>
 </body>
 </html>
