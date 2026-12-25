@@ -1,0 +1,6 @@
+{
+  "appId": "com.example.alarmclock",
+  "appName": "MyAlarmClock",
+  "webDir": "www",
+  "bundledWebRuntime": false
+}
