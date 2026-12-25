@@ -114,7 +114,6 @@ jobs:
 
           import android.app.Activity;
           import android.app.AlarmManager;
-          import android.app.KeyguardManager;
           import android.app.NotificationManager;
           import android.app.PendingIntent;
           import android.content.Context;
@@ -150,8 +149,6 @@ jobs:
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                       setShowWhenLocked(true);
                       setTurnScreenOn(true);
-                      KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-                      if (km != null) km.requestDismissKeyguard(this, null);
                   }
                   getWindow().addFlags(
                       WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON |
@@ -218,12 +215,12 @@ jobs:
                           AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(snoozeTime, pi);
                           am.setAlarmClock(info, pi);
                       }
-                      finish();
+                      closeActivity();
                   });
 
                   dismissBtn.setOnClickListener(v -> {
                       stopAlarm();
-                      finish();
+                      closeActivity();
                   });
 
                   layout.addView(timeView);
@@ -233,6 +230,14 @@ jobs:
                   setContentView(layout);
 
                   startAlarmSound();
+              }
+
+              private void closeActivity() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                      finishAndRemoveTask();
+                  } else {
+                      finish();
+                  }
               }
 
               private void startAlarmSound() {
@@ -361,7 +366,7 @@ jobs:
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if ! grep -q "AlarmReceiver" "$MANIFEST"; then
             sed -i 's|<application|<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n\n    <application|' "$MANIFEST"
-            sed -i 's|</application>|        <receiver android:name=".AlarmReceiver" android:exported="false" />\n        <activity android:name=".AlarmActivity" android:exported="false" android:showWhenLocked="true" android:turnScreenOn="true" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />\n    </application>|' "$MANIFEST"
+            sed -i 's|</application>|        <receiver android:name=".AlarmReceiver" android:exported="false" />\n        <activity android:name=".AlarmActivity" android:exported="false" android:showWhenLocked="true" android:turnScreenOn="true" android:excludeFromRecents="true" android:taskAffinity="" android:launchMode="singleInstance" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />\n    </application>|' "$MANIFEST"
           fi
 
       - name: Build Debug APK
