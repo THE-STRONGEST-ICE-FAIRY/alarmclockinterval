@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Simple Alarm Clock</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+    body {
+      background: #121214;
+      color: #f4f4f5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 24px;
+    }
+    .card {
+      background: #1c1c21;
+      border-radius: 20px;
+      padding: 28px 24px;
+      width: 100%;
+      max-width: 360px;
+      text-align: center;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    #clock { font-size: 3rem; font-weight: 700; letter-spacing: 2px; margin-bottom: 6px; }
+    #status { font-size: 0.9rem; color: #a1a1aa; margin-bottom: 8px; }
+    #permStatus { font-size: 0.8rem; color: #f59e0b; margin-bottom: 20px; }
+    input[type="time"] {
+      background: #27272e;
+      color: #fff;
+      border: 1px solid #3f3f46;
+      border-radius: 12px;
+      font-size: 1.8rem;
+      padding: 12px 18px;
+      width: 100%;
+      text-align: center;
+      margin-bottom: 14px;
+    }
+    button {
+      width: 100%;
+      padding: 14px;
+      border: none;
+      border-radius: 12px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      margin-bottom: 10px;
+    }
+    #permBtn { background: #27272e; color: #e4e4e7; border: 1px solid #3f3f46; }
+    #setBtn { background: #3b82f6; color: #fff; }
+    #stopBtn { background: #ef4444; color: #fff; display: none; }
+    #clearBtn { background: #27272e; color: #d4d4d8; display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div id="clock">00:00:00</div>
+    <div id="status">No alarm set</div>
+    <div id="permStatus">Notifications: checking...</div>
+
+    <button id="permBtn">Enable Notifications</button>
+    <input type="time" id="alarmTime" />
+    <button id="setBtn">Set Alarm</button>
+    <button id="clearBtn">Cancel Alarm</button>
+    <button id="stopBtn">Stop Ringing</button>
+  </div>
+
+  <script>
+    const clockEl = document.getElementById("clock");
+    const statusEl = document.getElementById("status");
+    const permStatusEl = document.getElementById("permStatus");
+    const permBtn = document.getElementById("permBtn");
+    const timeInput = document.getElementById("alarmTime");
+    const setBtn = document.getElementById("setBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const stopBtn = document.getElementById("stopBtn");
+
+    let alarmTime = localStorage.getItem("savedAlarm") || null;
+    let isRinging = false;
+    let beepInterval = null;
+    let audioCtx = null;
+    let webTimer = null;
+
+    function updatePermStatus() {
+      if (window.Capacitor?.Plugins?.LocalNotifications) {
+        permStatusEl.textContent = "Notifications: Native bridge ready";
+        permStatusEl.style.color = "#4ade80";
+        permBtn.style.display = "none";
+        return;
+      }
+      if (!("Notification" in window)) {
+        permStatusEl.textContent = "Notifications: Not supported here";
+        permStatusEl.style.color = "#ef4444";
+        permBtn.style.display = "none";
+        return;
+      }
+      const p = Notification.permission;
+      if (p === "granted") {
+        permStatusEl.textContent = "Notifications: Enabled";
+        permStatusEl.style.color = "#4ade80";
+        permBtn.style.display = "none";
+      } else if (p === "denied") {
+        permStatusEl.textContent = "Notifications: Blocked by browser";
+        permStatusEl.style.color = "#ef4444";
+        permBtn.style.display = "block";
+      } else {
+        permStatusEl.textContent = "Notifications: Not enabled yet";
+        permStatusEl.style.color = "#f59e0b";
+        permBtn.style.display = "block";
+      }
+    }
+
+    permBtn.addEventListener("click", async () => {
+      if (window.Capacitor?.Plugins?.LocalNotifications) {
+        await window.Capacitor.Plugins.LocalNotifications.requestPermissions();
+      } else if ("Notification" in window) {
+        await Notification.requestPermission();
+      }
+      updatePermStatus();
+    });
+
+    function updateClock() {
+      const now = new Date();
+      clockEl.textContent = now.toTimeString().slice(0, 8);
+
+      const currentHHMM = now.toTimeString().slice(0, 5);
+      if (alarmTime && currentHHMM === alarmTime && now.getSeconds() === 0 && !isRinging) {
+        triggerAlarm(alarmTime);
+      }
+    }
+
+    function playBeep() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+      gain.gain.setValueAtTime(0.4, audioCtx.currentTime);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.35);
+    }
+
+    function showPopupNotification(hhmm) {
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification("Alarm Clock", {
+          body: `It's ${hhmm}! Time to wake up.`,
+          requireInteraction: true
+        });
+      }
+    }
+
+    function triggerAlarm(hhmm) {
+      if (isRinging) return;
+      isRinging = true;
+      statusEl.textContent = "ALARM RINGING!";
+      stopBtn.style.display = "block";
+      showPopupNotification(hhmm || alarmTime || "");
+      beepInterval = setInterval(playBeep, 700);
+      if (navigator.vibrate) navigator.vibrate([500, 300, 500, 300, 500]);
+    }
+
+    function scheduleAlarm(hhmm) {
+      if (webTimer) clearTimeout(webTimer);
+
+      const [h, m] = hhmm.split(":").map(Number);
+      const target = new Date();
+      target.setHours(h, m, 0, 0);
+      if (target <= new Date()) target.setDate(target.getDate() + 1);
+
+      // 1. Native Capacitor hook (fires even when app is closed/locked)
+      if (window.Capacitor?.Plugins?.LocalNotifications) {
+        const LN = window.Capacitor.Plugins.LocalNotifications;
+        LN.requestPermissions().then(() => {
+          LN.cancel({ notifications: [{ id: 1 }] }).catch(() => {});
+          LN.schedule({
+            notifications: [{
+              title: "Alarm Clock",
+              body: `It's ${hhmm}! Time to wake up.`,
+              id: 1,
+              schedule: { at: target, allowWhileIdle: true },
+              smallIcon: "ic_stat_icon_config_sample"
+            }]
+          });
+        });
+        return;
+      }
+
+      // 2. Web fallback (fires popup + sound while open/in browser)
+      const delayMs = target.getTime() - Date.now();
+      webTimer = setTimeout(() => triggerAlarm(hhmm), delayMs);
+    }
+
+    function refreshUI() {
+      if (alarmTime) {
+        statusEl.textContent = `Alarm set for ${alarmTime}`;
+        timeInput.value = alarmTime;
+        clearBtn.style.display = "block";
+      } else {
+        statusEl.textContent = "No alarm set";
+        clearBtn.style.display = "none";
+      }
+      updatePermStatus();
+    }
+
+    setBtn.addEventListener("click", async () => {
+      if (!timeInput.value) return alert("Please pick a time first.");
+      alarmTime = timeInput.value;
+      localStorage.setItem("savedAlarm", alarmTime);
+
+      // Unlock audio on user tap
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+
+      // Request notification permission if not yet granted
+      if (!window.Capacitor?.Plugins?.LocalNotifications && "Notification" in window && Notification.permission === "default") {
+        await Notification.requestPermission();
+      }
+
+      scheduleAlarm(alarmTime);
+      refreshUI();
+    });
+
+    clearBtn.addEventListener("click", () => {
+      alarmTime = null;
+      localStorage.removeItem("savedAlarm");
+      if (webTimer) clearTimeout(webTimer);
+      if (window.Capacitor?.Plugins?.LocalNotifications) {
+        window.Capacitor.Plugins.LocalNotifications.cancel({ notifications: [{ id: 1 }] }).catch(() => {});
+      }
+      refreshUI();
+    });
+
+    stopBtn.addEventListener("click", () => {
+      isRinging = false;
+      clearInterval(beepInterval);
+      if (webTimer) clearTimeout(webTimer);
+      stopBtn.style.display = "none";
+      alarmTime = null;
+      localStorage.removeItem("savedAlarm");
+      refreshUI();
+    });
+
+    refreshUI();
+    setInterval(updateClock, 1000);
+    updateClock();
+  </script>
+</body>
+</html>
